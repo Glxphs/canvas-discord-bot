@@ -36,7 +36,7 @@ It works with any Canvas instance: point `CANVAS_BASE_URL` at your school's Canv
 
 ### 1. Requirements
 - Node.js 20+ (or Docker)
-- A Canvas access token for your account
+- A Canvas access token for your account (see [Getting a Canvas Access Token](#getting-a-canvas-access-token))
 - A Discord bot application (token + application/client ID), invited to your server with the `bot` and `applications.commands` scopes
 
 ### 2. Configure
@@ -76,6 +76,94 @@ npm start
 ```
 
 For development with auto-reload: `npm run dev`. Run the tests with `npm test`.
+
+---
+
+## Getting a Canvas Access Token
+
+If your school allows personal access tokens, go to **Account → Settings → Approved Integrations → + New Access Token** in Canvas and paste the generated token into `CANVAS_ACCESS_TOKEN`.
+
+### Creating a Token via the Mobile OAuth2 Flow
+
+If your institution has disabled manual personal access token creation, you can obtain an access token (and refresh token) through the standard OAuth2 flow used by the official Canvas mobile apps, provided your school's Canvas instance supports mobile app login.
+
+| Field | Value |
+| :--- | :--- |
+| **Client ID** | `170000000000004` (iOS) or `170000000000044` (Android) |
+| **Client Secret** | Retrieved in Step 1 below |
+| **Callback URL** | `https://sso.canvaslms.com/canvas/login` |
+| **Authorization URL** | `https://<your-canvas-domain>/login/oauth2/auth` |
+| **Token URL** | `https://<your-canvas-domain>/login/oauth2/token` |
+
+#### 1. Retrieve the mobile client credentials
+
+Replace `<your-canvas-domain>` with your school's Canvas host (for example, `your-school.instructure.com`) and call the mobile verification endpoint with either the Android or iOS `User-Agent`:
+
+```bash
+# Android
+curl --request GET \
+  --url 'https://sso.canvaslms.com/api/v1/mobile_verify.json?domain=<your-canvas-domain>' \
+  --header 'User-Agent: candroid/8.7.1 (291)'
+
+# iOS
+curl --request GET \
+  --url 'https://sso.canvaslms.com/api/v1/mobile_verify.json?domain=<your-canvas-domain>' \
+  --header 'User-Agent: iCanvas/8.8.1 (30997) iPad/iPadOS 26.4'
+```
+
+From the JSON response, copy `client_id` and `client_secret` (and check `base_url` if your school uses a different Canvas domain).
+
+#### 2. Authorize in your browser
+
+Open the following URL in your browser, substituting `<your-canvas-domain>` and `<client_id>`:
+
+```text
+https://<your-canvas-domain>/login/oauth2/auth?client_id=<client_id>&response_type=code&redirect_uri=https://sso.canvaslms.com/canvas/login&purpose=Canvas%20Discord%20Bot
+```
+
+- `purpose` sets the label shown under **Account → Settings → Approved Integrations** in Canvas.
+- You can optionally restrict the token's permissions with a `scope` parameter (for example, `scope=url:GET` for read-only access, or a specific endpoint such as `url:GET|/api/v1/courses`). Note that scopes never grant permissions beyond your account's role, and restricting to a single path like `/api/v1/courses` does not automatically allow sub-resources like `/api/v1/courses/<id>`.
+
+Sign in and authorize the prompt. Your browser will redirect to a URL like:
+
+```text
+https://sso.canvaslms.com/canvas/login?code=<authorization_code>
+```
+
+Copy the `<authorization_code>` value from the address bar.
+
+#### 3. Exchange the code for an access token
+
+Send a `POST` request to the token endpoint with your `client_id`, `client_secret`, and `<authorization_code>`:
+
+```bash
+curl --request POST \
+  --url 'https://<your-canvas-domain>/login/oauth2/token' \
+  --data-urlencode 'grant_type=authorization_code' \
+  --data-urlencode 'client_id=<client_id>' \
+  --data-urlencode 'client_secret=<client_secret>' \
+  --data-urlencode 'redirect_uri=https://sso.canvaslms.com/canvas/login' \
+  --data-urlencode 'code=<authorization_code>'
+```
+
+The JSON response contains an `access_token` (use this for `CANVAS_ACCESS_TOKEN` in `.env`) and a `refresh_token`.
+
+#### 4. Verify the token
+
+Test the token against the Canvas API:
+
+```bash
+curl --request GET \
+  --url 'https://<your-canvas-domain>/api/v1/users/self' \
+  --header 'Authorization: Bearer <access_token>'
+```
+
+If it returns your Canvas user profile JSON, you're ready to go.
+
+#### Notes
+
+- **Token lifetime & rotation**: Token expiration depends on your school's Canvas settings—in many setups mobile access tokens are long-lived, though if yours expires you can request a new one with `refresh_token` (`grant_type=refresh_token`) per the [Canvas LMS OAuth2 documentation](https://developerdocs.instructure.com/services/canvas/oauth2/file.oauth). Canvas uses **token rotation**, so minting a new access token from a refresh token invalidates the previous access token.
+- **Security**: Protect your `access_token` and `refresh_token` like passwords, never commit or share them, and follow your institution's policies.
 
 ---
 
